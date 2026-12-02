@@ -34,7 +34,6 @@ logger = logging.getLogger("photo_vault_bot")
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 BOT_PASSWORD = os.getenv("BOT_PASSWORD", "").strip()
 
-# Хранилище ID сообщений бота для автоудаления и ручной очистки: {chat_id: set(message_ids)}
 BOT_MESSAGES: Dict[int, Set[int]] = defaultdict(set)
 
 
@@ -98,7 +97,12 @@ async def smart_answer(
     delay = user["auto_delete_seconds"]
     if user["delete_user_messages"]:
         schedule_user_message(message.bot, message.chat.id, message.message_id, delay)
-    sent = await message.answer(text=text, reply_markup=reply_markup, parse_mode=parse_mode)
+    sent = await message.bot.send_message(
+        chat_id=message.chat.id,
+        text=text,
+        reply_markup=reply_markup,
+        parse_mode=parse_mode,
+    )
     schedule_bot_message(message.bot, sent.chat.id, sent.message_id, delay)
     return sent
 
@@ -248,39 +252,63 @@ class AccessAndAuthMiddleware(BaseMiddleware):
             if not db_user["is_authenticated"]:
                 if isinstance(event, Message) and event.text:
                     entered = event.text.strip()
+
+                    # Команду /start не считаем попыткой ввода пароля
+                    if entered.startswith("/start"):
+                        msg = await event.bot.send_message(
+                            chat_id=event.chat.id,
+                            text="🔒 <b>Бот защищён паролем.</b>\nВведите пароль для доступа:",
+                            parse_mode="HTML",
+                        )
+                        schedule_bot_message(event.bot, msg.chat.id, msg.message_id, 30)
+                        return
+
                     if entered == clean_password:
                         await db.set_user_authenticated(user.id, True)
-                        logger.info(f"Пользователь {user.id} успешно ввёл пароль.")
+                        logger.info(f"Пользователь {user.id} успешно вошёл по паролю.")
                         try:
                             await event.delete()
                         except Exception:
                             pass
-                        await smart_answer(
-                            event,
-                            "🔓 <b>Доступ разрешён!</b>\n\n"
-                            "Отправь мне любое фото (или фото файлом), и я сохраню его в PostgreSQL.",
-                            reply_markup=main_menu_kb(),
-                        )
+                        try:
+                            await smart_answer(
+                                event,
+                                "🔓 <b>Доступ разрешён!</b>\n\n"
+                                "Отправь мне любое фото (или фото файлом), и я сохраню его в PostgreSQL.",
+                                reply_markup=main_menu_kb(),
+                            )
+                        except Exception as e:
+                            logger.exception(f"Ошибка отправки меню после входа: {e}")
+                            await event.bot.send_message(
+                                chat_id=event.chat.id,
+                                text="🔓 Доступ разрешён! Отправь фото для сохранения.",
+                                reply_markup=main_menu_kb(),
+                            )
                         return
                     else:
                         logger.warning(
-                            f"Неверный пароль от {user.id} (длина: {len(entered)} vs {len(clean_password)})"
+                            f"Неверный пароль от {user.id} (введено символов: {len(entered)}, ожидалось: {len(clean_password)})"
                         )
                         try:
                             await event.delete()
                         except Exception:
                             pass
-                        msg = await event.answer(
-                            "❌ <b>Неверный пароль.</b> Попробуй ещё раз:",
+                        msg = await event.bot.send_message(
+                            chat_id=event.chat.id,
+                            text="❌ <b>Неверный пароль.</b> Попробуй ещё раз:",
                             parse_mode="HTML",
                         )
                         schedule_bot_message(event.bot, msg.chat.id, msg.message_id, 15)
                         return
+
                 elif isinstance(event, CallbackQuery):
                     await event.answer("🔒 Сначала введите пароль в чат!", show_alert=True)
                     return
                 else:
-                    msg = await event.answer("🔒 Сначала введите пароль текстом!")
+                    msg = await event.bot.send_message(
+                        chat_id=event.chat.id,
+                        text="🔒 Сначала введите пароль текстом!",
+                    )
                     schedule_bot_message(event.bot, msg.chat.id, msg.message_id, 15)
                     return
 
@@ -354,8 +382,9 @@ async def cb_lock_session(callback: CallbackQuery, state: FSMContext):
         await callback.message.delete()
     except Exception:
         pass
-    msg = await callback.message.answer(
-        "🔒 <b>Бот заблокирован.</b> Введите пароль для продолжения:",
+    msg = await callback.bot.send_message(
+        chat_id=callback.message.chat.id,
+        text="🔒 <b>Бот заблокирован.</b> Введите пароль для продолжения:",
         parse_mode="HTML",
     )
     schedule_bot_message(callback.bot, msg.chat.id, msg.message_id, 15)
@@ -710,6 +739,18 @@ async def cb_execute_del_all(callback: CallbackQuery):
         reply_markup=main_menu_kb(),
     )
     await callback.answer("Все фото удалены")
+
+
+# --- ЗАПАСНОЙ ОБРАБОТЧИК ДЛЯ ЛЮБОГО ТЕКСТА ПОСЛЕ ВХОДА ---
+
+@dp.message()
+async def handle_fallback_text(message: Message):
+    await smart_answer(
+        message,
+        "🗄 <b>Вы уже авторизованы!</b>\n\n"
+        "Просто отправь мне любое <b>фото</b> (или фото файлом), чтобы сохранить его в базу.",
+        reply_markup=main_menu_kb(),
+    )
 
 
 # --- ЗАПУСК ---
