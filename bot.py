@@ -237,18 +237,20 @@ class AccessAndAuthMiddleware(BaseMiddleware):
         if not user:
             return
 
-        # 1. Проверка белого списка ALLOWED_IDS
         if ALLOWED_IDS and user.id not in ALLOWED_IDS:
             logger.warning(f"Отклонен доступ для неавторизованного ID: {user.id}")
             return
 
-        # 2. Проверка пароля BOT_PASSWORD
-        if BOT_PASSWORD:
+        clean_password = BOT_PASSWORD.strip().strip('"').strip("'")
+
+        if clean_password:
             db_user = await db.get_user(user.id)
             if not db_user["is_authenticated"]:
                 if isinstance(event, Message) and event.text:
-                    if event.text.strip() == BOT_PASSWORD:
+                    entered = event.text.strip()
+                    if entered == clean_password:
                         await db.set_user_authenticated(user.id, True)
+                        logger.info(f"Пользователь {user.id} успешно ввёл пароль.")
                         try:
                             await event.delete()
                         except Exception:
@@ -256,17 +258,18 @@ class AccessAndAuthMiddleware(BaseMiddleware):
                         await smart_answer(
                             event,
                             "🔓 <b>Доступ разрешён!</b>\n\n"
-                            "Просто отправь мне любое фото (или фото файлом), и я сохраню его в базу данных PostgreSQL на Railway.",
+                            "Отправь мне любое фото (или фото файлом), и я сохраню его в PostgreSQL.",
                             reply_markup=main_menu_kb(),
                         )
                         return
                     else:
+                        logger.warning(f"Неверный пароль от {user.id} (длина: {len(entered)} vs {len(clean_password)})")
                         try:
                             await event.delete()
                         except Exception:
                             pass
                         msg = await event.answer(
-                            "🔒 <b>Бот защищён паролем.</b>\nВведите пароль для доступа:",
+                            "❌ <b>Неверный пароль.</b> Попробуй ещё раз:",
                             parse_mode="HTML",
                         )
                         schedule_bot_message(event.bot, msg.chat.id, msg.message_id, 15)
@@ -281,10 +284,6 @@ class AccessAndAuthMiddleware(BaseMiddleware):
 
         return await handler(event, data)
 
-
-dp = Dispatcher(storage=MemoryStorage())
-dp.message.middleware(AccessAndAuthMiddleware())
-dp.callback_query.middleware(AccessAndAuthMiddleware())
 
 
 # --- ОБРАБОТЧИКИ ---
