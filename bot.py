@@ -263,7 +263,9 @@ class AccessAndAuthMiddleware(BaseMiddleware):
                         )
                         return
                     else:
-                        logger.warning(f"Неверный пароль от {user.id} (длина: {len(entered)} vs {len(clean_password)})")
+                        logger.warning(
+                            f"Неверный пароль от {user.id} (длина: {len(entered)} vs {len(clean_password)})"
+                        )
                         try:
                             await event.delete()
                         except Exception:
@@ -284,6 +286,10 @@ class AccessAndAuthMiddleware(BaseMiddleware):
 
         return await handler(event, data)
 
+
+dp = Dispatcher(storage=MemoryStorage())
+dp.message.middleware(AccessAndAuthMiddleware())
+dp.callback_query.middleware(AccessAndAuthMiddleware())
 
 
 # --- ОБРАБОТЧИКИ ---
