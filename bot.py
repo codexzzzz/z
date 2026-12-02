@@ -88,7 +88,12 @@ def schedule_user_message(bot: Bot, chat_id: int, message_id: int, delay: int) -
         asyncio.create_task(_delete_message_later(bot, chat_id, message_id, delay))
 
 
-async def smart_answer(message: Message, text: str, reply_markup: Optional[InlineKeyboardMarkup] = None, parse_mode: str = "HTML") -> Message:
+async def smart_answer(
+    message: Message,
+    text: str,
+    reply_markup: Optional[InlineKeyboardMarkup] = None,
+    parse_mode: str = "HTML",
+) -> Message:
     user = await db.get_user(message.from_user.id)
     delay = user["auto_delete_seconds"]
     if user["delete_user_messages"]:
@@ -235,7 +240,7 @@ class AccessAndAuthMiddleware(BaseMiddleware):
         # 1. Проверка белого списка ALLOWED_IDS
         if ALLOWED_IDS and user.id not in ALLOWED_IDS:
             logger.warning(f"Отклонен доступ для неавторизованного ID: {user.id}")
-            return  # Полный игнор чужих пользователей
+            return
 
         # 2. Проверка пароля BOT_PASSWORD
         if BOT_PASSWORD:
@@ -245,14 +250,12 @@ class AccessAndAuthMiddleware(BaseMiddleware):
                     if event.text.strip() == BOT_PASSWORD:
                         await db.set_user_authenticated(user.id, True)
                         try:
-                            await event.delete()  # Сразу удаляем сообщение с паролем
+                            await event.delete()
                         except Exception:
                             pass
                         await smart_answer(
                             event,
-                            "🔓 <b>Доступ разрешён!</b>
-
-"
+                            "🔓 <b>Доступ разрешён!</b>\n\n"
                             "Просто отправь мне любое фото (или фото файлом), и я сохраню его в базу данных PostgreSQL на Railway.",
                             reply_markup=main_menu_kb(),
                         )
@@ -262,8 +265,10 @@ class AccessAndAuthMiddleware(BaseMiddleware):
                             await event.delete()
                         except Exception:
                             pass
-                        msg = await event.answer("🔒 <b>Бот защищён паролем.</b>
-Введите пароль для доступа:")
+                        msg = await event.answer(
+                            "🔒 <b>Бот защищён паролем.</b>\nВведите пароль для доступа:",
+                            parse_mode="HTML",
+                        )
                         schedule_bot_message(event.bot, msg.chat.id, msg.message_id, 15)
                         return
                 elif isinstance(event, CallbackQuery):
@@ -295,13 +300,9 @@ async def cmd_start(message: Message, state: FSMContext):
     )
     await smart_answer(
         message,
-        "🗄 <b>Приватное фото-хранилище Railway</b>
-
-"
-        "• Отправь одно или несколько фото — они сразу запишутся в БД.
-"
-        "• Можно отправлять как обычное фото, так и <b>файлом (без сжатия)</b>.
-"
+        "🗄 <b>Приватное фото-хранилище Railway</b>\n\n"
+        "• Отправь одно или несколько фото — они сразу запишутся в БД.\n"
+        "• Можно отправлять как обычное фото, так и <b>файлом (без сжатия)</b>.\n"
         f"• Автоудаление сообщений бота: {timer_text}",
         reply_markup=main_menu_kb(),
     )
@@ -329,11 +330,8 @@ async def cb_main_menu(callback: CallbackQuery, state: FSMContext):
         else "<b>выключено</b>"
     )
     text = (
-        "🗄 <b>Главное меню хранилища</b>
-
-"
-        "Отправь фото в этот чат, чтобы сохранить его в базу данных.
-"
+        "🗄 <b>Главное меню хранилища</b>\n\n"
+        "Отправь фото в этот чат, чтобы сохранить его в базу данных.\n"
         f"⏱ Таймер автоудаления: {timer_text}"
     )
     try:
@@ -351,7 +349,10 @@ async def cb_lock_session(callback: CallbackQuery, state: FSMContext):
         await callback.message.delete()
     except Exception:
         pass
-    msg = await callback.message.answer("🔒 <b>Бот заблокирован.</b> Введите пароль для продолжения:")
+    msg = await callback.message.answer(
+        "🔒 <b>Бот заблокирован.</b> Введите пароль для продолжения:",
+        parse_mode="HTML",
+    )
     schedule_bot_message(callback.bot, msg.chat.id, msg.message_id, 15)
     await callback.answer("Заблокировано")
 
@@ -383,15 +384,10 @@ async def cb_stats(callback: CallbackQuery):
     stats = await db.get_photos_stats(callback.from_user.id)
     user = await db.get_user(callback.from_user.id)
     text = (
-        "📊 <b>Статистика базы данных</b>
-
-"
-        f"🖼 Сохранено фото: <b>{stats['total_count']} шт.</b>
-"
-        f"💾 Занято в PostgreSQL: <b>{format_bytes(stats['total_bytes'])}</b>
-"
-        f"⏱ Автоудаление сообщений: <b>{user['auto_delete_seconds']} сек.</b>
-"
+        "📊 <b>Статистика базы данных</b>\n\n"
+        f"🖼 Сохранено фото: <b>{stats['total_count']} шт.</b>\n"
+        f"💾 Занято в PostgreSQL: <b>{format_bytes(stats['total_bytes'])}</b>\n"
+        f"⏱ Автоудаление сообщений: <b>{user['auto_delete_seconds']} сек.</b>\n"
         f"🗑 Удалять сообщения юзера: <b>{'Да' if user['delete_user_messages'] else 'Нет'}</b>"
     )
     kb = InlineKeyboardMarkup(
@@ -413,11 +409,8 @@ async def cb_settings(callback: CallbackQuery, state: FSMContext):
     sec = user["auto_delete_seconds"]
     status_str = f"через <b>{sec} сек.</b>" if sec > 0 else "<b>ВЫКЛЮЧЕНО</b>"
     text = (
-        "⚙️ <b>Настройки автоудаления</b>
-
-"
-        f"Текущий таймер: {status_str}
-"
+        "⚙️ <b>Настройки автоудаления</b>\n\n"
+        f"Текущий таймер: {status_str}\n"
         "После отправки любого сообщения, фото или меню бот автоматически удалит их из переписки по истечении выбранного времени."
     )
     kb = settings_kb(sec, user["delete_user_messages"])
@@ -435,9 +428,7 @@ async def cb_set_timer(callback: CallbackQuery):
     user = await db.get_user(callback.from_user.id)
     status_str = f"через <b>{seconds} сек.</b>" if seconds > 0 else "<b>ВЫКЛЮЧЕНО</b>"
     text = (
-        "⚙️ <b>Настройки автоудаления</b>
-
-"
+        "⚙️ <b>Настройки автоудаления</b>\n\n"
         f"✅ Новый таймер установлен: {status_str}"
     )
     kb = settings_kb(seconds, user["delete_user_messages"])
@@ -445,7 +436,6 @@ async def cb_set_timer(callback: CallbackQuery):
         await callback.message.edit_text(text, reply_markup=kb, parse_mode="HTML")
     except Exception:
         await smart_answer(callback.message, text, reply_markup=kb)
-    # Если включили таймер, запланируем удаление и текущего меню настроек
     if seconds > 0:
         schedule_bot_message(callback.bot, callback.message.chat.id, callback.message.message_id, seconds)
     await callback.answer(f"Таймер: {seconds} сек.")
@@ -458,11 +448,8 @@ async def cb_toggle_user_msgs(callback: CallbackQuery):
     sec = user["auto_delete_seconds"]
     status_str = f"через <b>{sec} сек.</b>" if sec > 0 else "<b>ВЫКЛЮЧЕНО</b>"
     text = (
-        "⚙️ <b>Настройки автоудаления</b>
-
-"
-        f"Текущий таймер: {status_str}
-"
+        "⚙️ <b>Настройки автоудаления</b>\n\n"
+        f"Текущий таймер: {status_str}\n"
         f"Удаление ваших сообщений: <b>{'ВКЛ' if new_val else 'ВЫКЛ'}</b>"
     )
     kb = settings_kb(sec, new_val)
@@ -520,7 +507,7 @@ async def process_custom_seconds(message: Message, state: FSMContext):
 
 @dp.message(F.photo)
 async def handle_photo_upload(message: Message):
-    photo = message.photo[-1]  # Берем максимальное разрешение
+    photo = message.photo[-1]
     file_info = await message.bot.get_file(photo.file_id)
     buf = io.BytesIO()
     await message.bot.download_file(file_info.file_path, destination=buf)
@@ -540,8 +527,7 @@ async def handle_photo_upload(message: Message):
 
     await smart_answer(
         message,
-        f"✅ <b>Фото сохранено в БД!</b>
-"
+        f"✅ <b>Фото сохранено в БД!</b>\n"
         f"🆔 ID: <code>#{photo_id}</code> | 📦 Размер: <b>{format_bytes(len(image_bytes))}</b>",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
@@ -583,8 +569,7 @@ async def handle_document_upload(message: Message):
 
     await smart_answer(
         message,
-        f"✅ <b>Оригинал фото сохранён в БД!</b>
-"
+        f"✅ <b>Оригинал фото сохранён в БД!</b>\n"
         f"🆔 ID: <code>#{photo_id}</code> | 📄 Файл: <code>{file_name}</code> ({format_bytes(len(image_bytes))})",
         reply_markup=InlineKeyboardMarkup(
             inline_keyboard=[
@@ -625,15 +610,11 @@ async def cb_gallery(callback: CallbackQuery):
         return
 
     created_str = item["created_at"].strftime("%d.%m.%Y %H:%M")
-    caption_line = f"
-📝 Подпись: <i>{item['caption']}</i>" if item["caption"] else ""
+    caption_line = f"\n📝 Подпись: <i>{item['caption']}</i>" if item["caption"] else ""
     caption = (
-        f"🆔 <b>Фото #{item['id']}</b>
-"
-        f"📄 Имя: <code>{item['file_name']}</code>
-"
-        f"📦 Размер: <b>{format_bytes(item['file_size'])}</b>
-"
+        f"🆔 <b>Фото #{item['id']}</b>\n"
+        f"📄 Имя: <code>{item['file_name']}</code>\n"
+        f"📦 Размер: <b>{format_bytes(item['file_size'])}</b>\n"
         f"📅 Загружено: {created_str}"
         f"{caption_line}"
     )
@@ -685,7 +666,6 @@ async def cb_delete_photo(callback: CallbackQuery):
     else:
         await callback.answer("Фото уже удалено.", show_alert=True)
 
-    # Обновляем галерею на текущей позиции
     callback.data = f"gallery:{offset}"
     await cb_gallery(callback)
 
